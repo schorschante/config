@@ -1,0 +1,259 @@
+substitutions:
+  name: "drv8833-motor"
+  friendly_name: "DRV8833 Helikopter"
+
+# ACHTUNG: Dateiname ist drv8833-esp32c3.yaml, Chip ist aber ESP32-C6FH4!
+# Das Board meldet sich als Espressif USB JTAG/serial debug unit (303a:1001) —
+# diese USB-ID ist bei C3 und C6 identisch, daher ist Verwechslung leicht.
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: 600
+    then:
+      # AIN2 und BIN1 dauerhaft LOW = Richtung beider Motoren fest verdrahtet
+      # Motor A: AIN1=PWM, AIN2=LOW → dreht CCW (links)
+      # Motor B: BIN2=PWM, BIN1=LOW → dreht CW  (rechts, Pins gegenueber A vertauscht)
+      - output.turn_off: out_ain2
+      - output.turn_off: out_bin1
+
+esp32:
+  board: esp32-c6-devkitc-1
+  variant: esp32c6
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 15min
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: "esphome123"
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+web_server:
+  port: 80
+  version: 2
+  # WICHTIG: version: 2 — NICHT version: 3!
+  # ESPHome 2026.x hat einen double-free Bug in der SSE-Implementierung
+  # (AsyncEventSourceResponse::deferrable_send_state) der den ESP crasht
+  # sobald ein Browser die Web-UI oeffnet. Version 2 ist stabil.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# GPIO-Belegung ESP32-C6 — Dual-Copter (Side-by-Side)
+#
+# GPIO0  → AIN1 (Motor A Links,  LEDC-PWM,  dreht CCW)
+# GPIO1  → AIN2 (Motor A Links,  dauerhaft LOW — Vorwaerts fixiert)
+# GPIO3  → BIN1 (Motor B Rechts, dauerhaft LOW — Vorwaerts fixiert)
+# GPIO4  → BIN2 (Motor B Rechts, LEDC-PWM,  dreht CW)
+# GPIO5  → STBY (Standby — HIGH = aktiv, LOW = Sleep)
+#
+# Drehmomentausgleich: Gegenlaefige Motoren heben das Drehmoment gegenseitig
+# auf — das Pendel/Chassis dreht sich nicht um die Hochachse.
+#
+# Strapping-Pins ESP32-C6 (nicht verwenden):
+# GPIO8: JTAG signal select
+# GPIO9: ROM boot mode
+# GPIO12-GPIO17: INTERN (SPI Flash) — NIEMALS extern verwenden!
+# ──────────────────────────────────────────────────────────────────────────────
+
+output:
+  # Motor A (Links) — CCW
+  # AIN1: PWM-Geschwindigkeit
+  - platform: ledc
+    id: out_ain1
+    pin: GPIO0
+    frequency: 20000 Hz
+    # 20 kHz — oberhalb Hoerbereich, minimale Motorgeraeusche
+
+  # AIN2: Richtungspin — beim Boot auf LOW gesetzt, nie veraendern
+  - platform: gpio
+    id: out_ain2
+    pin: GPIO1
+
+  # Motor B (Rechts) — CW
+  # BIN1: Richtungspin — beim Boot auf LOW gesetzt, nie veraendern
+  # Richtungsumkehr entsteht durch Tausch von BIN1/BIN2 gegenueber Motor A
+  - platform: gpio
+    id: out_bin1
+    pin: GPIO3
+
+  # BIN2: PWM-Geschwindigkeit (symmetrisch zu AIN1 bei Motor A)
+  - platform: ledc
+    id: out_bin2
+    pin: GPIO4
+    frequency: 20000 Hz
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STBY-Switch — Treiber ein/aus (Sicherheits-Abschaltung)
+# ══════════════════════════════════════════════════════════════════════════════
+switch:
+  - platform: gpio
+    id: drv_standby
+    pin:
+      number: GPIO5
+      mode:
+        output: true
+    name: "Motor Treiber Aktiv (STBY)"
+    icon: "mdi:power"
+    restore_mode: ALWAYS_ON
+    # ALWAYS_ON + kein inverted: GPIO5 ist beim Boot sofort HIGH → EEP HIGH → DRV8833 aktiv.
+    # Switch bleibt in der Web-UI als Notaus sichtbar (OFF → GPIO LOW → EEP LOW → Treiber schlaeft).
+    on_turn_off:
+      # Sicherheit: PWM sofort auf 0 wenn Treiber abgeschaltet
+      - lambda: |-
+          id(out_ain1).set_level(0.0f);
+          id(out_bin2).set_level(0.0f);
+    on_turn_on:
+      # Thrust wieder einsetzen sobald Treiber aktiviert wird
+      - lambda: |-
+          float t  = id(thrust).state / 100.0f;
+          float ta = id(trim_a).state / 100.0f;
+          float tb = id(trim_b).state / 100.0f;
+          float duty_a = t * (1.0f + ta);
+          float duty_b = t * (1.0f + tb);
+          duty_a = duty_a < 0.0f ? 0.0f : (duty_a > 1.0f ? 1.0f : duty_a);
+          duty_b = duty_b < 0.0f ? 0.0f : (duty_b > 1.0f ? 1.0f : duty_b);
+          id(out_ain1).set_level(duty_a);
+          id(out_bin2).set_level(duty_b);
+
+# ══════════════════════════════════════════════════════════════════════════════
+# number-Entities: Thrust (gemeinsam) + Trim A/B (feine Anpassung)
+#
+# Formel: effective_duty = thrust * (1.0 + trim/100.0), geclampt 0–1
+# Beispiel: thrust=80%, trim_a=+10% → Motor A laeuft auf 80*1.10 = 88%
+#           thrust=80%, trim_b=-5%  → Motor B laeuft auf 80*0.95 = 76%
+# ══════════════════════════════════════════════════════════════════════════════
+number:
+  # Thrust — gemeinsamer Geschwindigkeits-Slider fuer beide Motoren
+  - platform: template
+    id: thrust
+    name: "Thrust"
+    icon: "mdi:helicopter"
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
+    optimistic: true
+    restore_value: false
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          if (!id(drv_standby).state) {
+            id(out_ain1).set_level(0.0f);
+            id(out_bin2).set_level(0.0f);
+            return;
+          }
+          float t  = x / 100.0f;
+          float ta = id(trim_a).state / 100.0f;
+          float tb = id(trim_b).state / 100.0f;
+          float duty_a = t * (1.0f + ta);
+          float duty_b = t * (1.0f + tb);
+          duty_a = duty_a < 0.0f ? 0.0f : (duty_a > 1.0f ? 1.0f : duty_a);
+          duty_b = duty_b < 0.0f ? 0.0f : (duty_b > 1.0f ? 1.0f : duty_b);
+          id(out_ain1).set_level(duty_a);
+          id(out_bin2).set_level(duty_b);
+
+  # Trim Motor A (Links) — feine Anpassung -20 bis +20 Prozentpunkte
+  - platform: template
+    id: trim_a
+    name: "Trim Motor A (Links)"
+    icon: "mdi:tune"
+    min_value: -20
+    max_value: 20
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
+    optimistic: true
+    restore_value: false
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          if (!id(drv_standby).state) return;
+          float t  = id(thrust).state / 100.0f;
+          float ta = x / 100.0f;
+          float duty_a = t * (1.0f + ta);
+          duty_a = duty_a < 0.0f ? 0.0f : (duty_a > 1.0f ? 1.0f : duty_a);
+          id(out_ain1).set_level(duty_a);
+
+  # Trim Motor B (Rechts) — feine Anpassung -20 bis +20 Prozentpunkte
+  - platform: template
+    id: trim_b
+    name: "Trim Motor B (Rechts)"
+    icon: "mdi:tune"
+    min_value: -20
+    max_value: 20
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
+    optimistic: true
+    restore_value: false
+    initial_value: 0
+    set_action:
+      - lambda: |-
+          if (!id(drv_standby).state) return;
+          float t  = id(thrust).state / 100.0f;
+          float tb = x / 100.0f;
+          float duty_b = t * (1.0f + tb);
+          duty_b = duty_b < 0.0f ? 0.0f : (duty_b > 1.0f ? 1.0f : duty_b);
+          id(out_bin2).set_level(duty_b);
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Diagnose: Uptime, Reset-Grund, ESPHome-Version
+# ══════════════════════════════════════════════════════════════════════════════
+sensor:
+  - platform: uptime
+    id: uptime_sensor
+    internal: true
+    update_interval: 60s
+
+debug:
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Letzter Reset-Grund"
+      icon: "mdi:restart-alert"
+      entity_category: diagnostic
+
+  - platform: version
+    name: "ESPHome Version"
+    icon: "mdi:information-outline"
+    entity_category: diagnostic
+
+  - platform: wifi_info
+    ip_address:
+      name: "IP-Adresse"
+      entity_category: diagnostic
+
+  - platform: template
+    name: "Uptime"
+    icon: "mdi:clock-start"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      uint32_t secs = (uint32_t) id(uptime_sensor).state;
+      uint32_t d = secs / 86400;
+      uint32_t h = (secs % 86400) / 3600;
+      uint32_t m = (secs % 3600) / 60;
+      if (d > 0)
+        return {str_sprintf("%dd %dh %dm", d, h, m)};
+      if (h > 0)
+        return {str_sprintf("%dh %dm", h, m)};
+      return {str_sprintf("%dm", m)};
