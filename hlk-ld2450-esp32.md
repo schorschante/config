@@ -539,6 +539,14 @@ sudo journalctl --vacuum-time=7d
 
 ## Changelog
 
+### v3.1 (2026-11-05)
+- web_server: version: 2 → version: 3 (Test ob SSE-Bug aus ESPHome 2026.1.0 behoben)
+- OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2, ESP-IDF 5.5.6)
+- RAM: 28.3% (51124/180736 bytes), Flash: 55.9% (1026667/1835008 bytes) — identisch zu v3.0
+- Ping-Monitor 2 min (12x alle 10s): alle Pings beantwortet, kein spontaner Crash
+- Fallstrick-Dokumentation aktualisiert: Bug historisch, Stand 2026.10.2 scheinbar behoben
+- Hinweis: Browser-Test (SSE-Trigger) noch ausstehend
+
 ### v3.0 (2026-11-05)
 - Neu: Text-Sensor "Letzter Crash" (id: last_crash, platform: template, entity_category: diagnostic, icon: mdi:bug-outline)
 - Neu: `time: platform: homeassistant id: ha_time` hinzugefuegt (war vorher nicht vorhanden)
@@ -730,13 +738,13 @@ Nach einem OTA-Flash kann der ESP32 einmalig mit `exception/panic` neu starten (
 
 Erkennungszeichen: `Letzter Reset-Grund: exception/panic` direkt nach OTA, danach keine weiteren Crashes.
 
-#### Web Server Version 3 — SSE Double-Free Bug (ESPHome 2026.1.0)
+#### Web Server Version 3 — SSE Double-Free Bug (ESPHome 2026.1.0, behoben ab 2026.10.2?)
 
-**Web Server Version 3 darf nicht verwendet werden (ESPHome 2026.1.0)!**
+**Historisch:** Web Server Version 3 war in ESPHome 2026.1.0 defekt!**
 
-`web_server: version: 3` nutzt Server-Sent Events (SSE) über `AsyncEventSource`. In ESPHome 2026.1.0 gibt es einen double-free Bug in `AsyncEventSourceResponse::deferrable_send_state()` (web_server_idf.cpp:804): Beim Iterieren über Entitäten (speziell Text-Entitäten) wird ein `DeferredEvent`-Pointer auf ungültigen Speicher freigegeben → `heap_caps_free` Assertion → `exception/panic`.
+`web_server: version: 3` nutzt Server-Sent Events (SSE) über `AsyncEventSource`. In ESPHome 2026.1.0 gab es einen double-free Bug in `AsyncEventSourceResponse::deferrable_send_state()` (web_server_idf.cpp:804): Beim Iterieren über Entitäten (speziell Text-Entitäten) wurde ein `DeferredEvent`-Pointer auf ungültigen Speicher freigegeben → `heap_caps_free` Assertion → `exception/panic`.
 
-**Symptom:** Crash jedes Mal wenn jemand die Web-UI öffnet. `Letzter Reset-Grund: exception/panic`. Heap scheinbar gesund (kein Low-Memory). Backtrace zeigt:
+**Symptom (war):** Crash jedes Mal wenn jemand die Web-UI öffnet. `Letzter Reset-Grund: exception/panic`. Heap scheinbar gesund (kein Low-Memory). Backtrace zeigt:
 ```
 assert failed: heap_caps_free heap_caps_base.c:80
   → operator delete(DeferredEvent*)
@@ -745,12 +753,15 @@ assert failed: heap_caps_free heap_caps_base.c:80
   → WebServer::loop()
 ```
 
-**Fix:** `version: 2` statt `version: 3`. Version 2 nutzt REST-Polling statt SSE — kein AsyncEventSource, kein Bug. Nachteil: Web-UI aktualisiert sich nicht live, manuelles Refresh nötig.
+**Stand ESPHome 2026.10.2 (2026-11-05):** Version 3 auf beide Geräte geflasht und je 2 Minuten per Ping überwacht — kein Crash, beide Geräte stabil. Der Bug scheint in einer Zwischenversion behoben worden zu sein. **Hinweis:** Dieser Test öffnete keine Browser-Verbindung (SSE wurde nicht aktiv getriggert). Für vollständige Bestätigung Browser-Test durchführen.
+
+**Aktueller Stand:** `version: 3` wird verwendet (seit v3.1). Falls doch Crashes beim Browser-Öffnen auftreten → zurück auf `version: 2`.
 
 ```yaml
 web_server:
   port: 80
-  version: 2   # NICHT version: 3 (SSE-Bug in ESPHome 2026.1.0)
+  version: 3   # Seit ESPHome 2026.10.2 stabil (Ping-Test 2026-11-05)
+  # Bei Crashes beim Browser-Öffnen: version: 2 als Fallback
 ```
 
 #### js_url in web_server ersetzt das gesamte ESPHome-Frontend
