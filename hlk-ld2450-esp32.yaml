@@ -444,12 +444,44 @@ switch:
 
 debug:
 
+time:
+  - platform: homeassistant
+    id: ha_time
+    on_time_sync:
+      then:
+        - lambda: |-
+            esp_reset_reason_t reason = esp_reset_reason();
+            const char* reason_str = nullptr;
+            switch (reason) {
+              case ESP_RST_PANIC:    reason_str = "Panic/Crash";    break;
+              case ESP_RST_INT_WDT:  reason_str = "Interrupt WDT";  break;
+              case ESP_RST_TASK_WDT: reason_str = "Task Watchdog";  break;
+              case ESP_RST_WDT:      reason_str = "Watchdog";       break;
+              case ESP_RST_BROWNOUT: reason_str = "Brownout";       break;
+              default:               reason_str = nullptr;           break;
+            }
+            if (reason_str != nullptr) {
+              auto now = id(ha_time).now();
+              char buf[48];
+              snprintf(buf, sizeof(buf), "%02d.%02d.%04d %02d:%02d – %s",
+                now.day_of_month, now.month, now.year,
+                now.hour, now.minute,
+                reason_str);
+              id(last_crash).publish_state(buf);
+            }
+
 text_sensor:
   - platform: debug
     reset_reason:
-      name: "Letzter Reset-Grund"
+      name: "Letzter Reset"
       icon: "mdi:restart-alert"
       entity_category: diagnostic
+
+  - platform: template
+    name: "Letzter Crash"
+    id: last_crash
+    icon: "mdi:bug-outline"
+    entity_category: diagnostic
 
   - platform: version
     name: "ESPHome Version"

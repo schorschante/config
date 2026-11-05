@@ -257,7 +257,9 @@ curl http://localhost:5000/status
 
 ### Crash-Diagnose
 
-**"Letzter Reset-Grund"** in der Web-UI zeigt den Grund des letzten Reboots:
+**"Letzter Crash"** in der Web-UI / HA zeigt Datum, Uhrzeit und Grund des letzten bug-bedingten Reboots (bleibt erhalten uber normale Neustarts hinweg). Schreibt nur bei: Panic/Crash, Interrupt WDT, Task Watchdog, Watchdog, Brownout.
+
+**"Letzter Reset-Grund"** in der Web-UI zeigt den Grund des letzten Reboots (auch normale):
 
 | Wert | Bedeutung |
 |------|-----------|
@@ -536,6 +538,18 @@ sudo journalctl --vacuum-time=7d
 - **Flask:** BSD License
 
 ## Changelog
+
+### v3.0 (2026-11-05)
+- Neu: Text-Sensor "Letzter Crash" (id: last_crash, platform: template, entity_category: diagnostic, icon: mdi:bug-outline)
+- Neu: `time: platform: homeassistant id: ha_time` hinzugefuegt (war vorher nicht vorhanden)
+- Implementierung: `on_time_sync:` Lambda prueft `esp_reset_reason()` beim ersten Time-Sync nach Boot
+- Schreibt NUR bei bug-bedingten Neustarts (ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_BROWNOUT)
+- Format: "DD.MM.YYYY HH:MM – <Grund>" z.B. "05.11.2026 12:08 – Watchdog"
+- Bei normalen Neustarts (OTA, Power-On, Software) bleibt der letzte Crash-Wert in HA erhalten (kein publish)
+- Der bestehende "Letzter Reset-Grund"-Sensor (debug-Platform) bleibt unveraendert
+- Timing: Time-Sync erfolgt nach WiFi-Verbindung mit HA — typ. 10-30s nach Boot
+- RAM: 28.3% (51124/180736 bytes), Flash: 55.9% (1026667/1835008 bytes)
+- OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2, ESP-IDF 5.5.6)
 
 ### v2.9.1 (2026-11-05) — USB-Flash wegen Boot-Panic
 - Keine YAML-Aenderungen — reiner USB-Flash des bestehenden v2.9-Stands
