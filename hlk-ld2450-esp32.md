@@ -49,8 +49,9 @@ HLK-LD2450          ESP32
 - **UART:** GPIO16 (RX), GPIO17 (TX), 256000 Baud, RX Buffer 2048
 - **Distanz-Schwelle:** konfigurierbar per Web-UI ("Schreibtisch Entfernung", 500–6000mm), Standard: 2000mm (2 Meter)
 - **Suspend Timeout:** konfigurierbar per Web-UI ("PC Suspend Timeout", 0–60 min, 0 = deaktiviert), Standard: 5 min
-- **Safety Delay:** 3 Sekunden (zusätzlicher Delay vor Suspend)
+- **Safety Delay:** entfernt (blockierte Main-Loop via `delay: 3s` im interval-Block)
 - **Throttle:** 500ms (Sensor-Update-Rate)
+- **WiFi Reboot Timeout:** 3 Minuten (reduziert von 15min — kuerze Wartezeit bei WiFi-Drop)
 - **Status-Log:** alle 30s — zeigt Countdown wenn niemand erkannt aber `desk_occupied` noch ON
 
 #### Datenformat
@@ -182,8 +183,7 @@ curl http://localhost:5000/status
    - `no_presence_since_ms` wird gesetzt (Startzeit der Abwesenheit)
    - Status-Log alle 30s: "AN - aber seit Xs niemand erkannt! PC suspend in Ys"
    - Nach konfiguriertem Timeout (Web-UI): `suspend_sent` = true
-   - Warte weitere 3 Sekunden (Safety Delay)
-   - Sende HTTP POST zu `http://<PC-IP>:5000/suspend`
+   - Sende HTTP POST zu `http://<PC-IP>:5000/suspend` (kein zusätzlicher Delay mehr)
    - PC suspendiert
    - Log: "⚠️ NIEMAND am Schreibtisch - PC wird suspendiert..."
 
@@ -373,7 +373,7 @@ Ohne diese Regel schlägt der HTTP-Request vom ESP32 mit `ESP_ERR_HTTP_CONNECT` 
 
 ### ESPHome Version
 
-- **ESPHome:** 2026.4.5
+- **ESPHome:** 2026.10.2
 - **Framework:** Arduino
 - **Board:** esp32dev
 
@@ -536,6 +536,44 @@ sudo journalctl --vacuum-time=7d
 - **Flask:** BSD License
 
 ## Changelog
+
+### v2.9.1 (2026-11-05) — USB-Flash wegen Boot-Panic
+- Keine YAML-Aenderungen — reiner USB-Flash des bestehenden v2.9-Stands
+- Anlass: Boot-Panic, OTA nicht erreichbar
+- Port: /dev/ttyUSB0 (CH340, ESP32-D0WD-V3 rev3.1, MAC 10:06:1c:81:38:4c)
+- ESPHome-Version beim Kompilieren: 2026.1.5 (venv, nicht Docker)
+- Build: SUCCESS — RAM 12.2% (39888/327680 bytes), Flash 64.0% (1173791/1835008 bytes)
+- Flash-Befehl: esptool direkt (venv), da Docker kein USB hat und idedata-Datei root-owned war
+- Fallstrick dokumentiert: idedata-JSON root-owned → esphome run schlaegt nach erfolgreichem Build fehl → esptool direkt verwenden
+- Firmware: firmware.factory.bin, 1239728 bytes, Hash verifiziert
+
+### v2.9 (2026-11-05)
+- Fix: Kritischer Heap-Leak durch 6 ungenutzte x/y-Sensor-Deklarationen in target_1/2/3 entfernt
+- Entfernt: `x: id: x1`, `y: id: tgt_y1`, `x: id: x2`, `y: id: tgt_y2`, `x: id: x3`, `y: id: tgt_y3` (alle `internal: true`, nirgendwo referenziert)
+- Ursache: Der ld2450-Treiber alloziert pro Frame (~2,5 Hz) Speicher fuer jeden deklarierten Sensor ohne ihn freizugeben → 57 KB Verlust in 44 Sekunden → Crash
+- Fallstrick dokumentiert: Ungenutzte Sensor-Deklarationen im ld2450-Block verursachen Heap-Leak
+- RAM: 28.2% (50956/180736 bytes), Flash: 55.8% (1023115/1835008 bytes)
+- OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2, ESP-IDF 5.5.6)
+
+### v2.8 (2026-11-05)
+- Stabilitaetstest: `download_handlers.h` komplett aus der YAML entfernt (includes, on_boot Aufruf)
+- `js_url: /ui.js` aus `web_server:` Block entfernt (war bereits als Fallstrick dokumentiert)
+- Fix: `http_request: timeout: 500ms → 1s`, `watchdog_timeout: 3s → 2s` — PC-Nichterreichbarkeit blockiert den ESP jetzt maximal 1s statt potenziell laenger
+- Download-Handler-Datei bleibt erhalten (`download_handlers.h`) — nur aus der YAML raus
+- OTA-Flash auf 192.168.178.187 erfolgreich (3. Versuch, verschluesselt)
+- RAM: 28.5% (51556/180736 bytes), Flash: 55.8% (1024519/1835008 bytes)
+
+### v2.7 (2026-11-05)
+- OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2, ESP-IDF 5.5.6)
+- Keine YAML-Aenderungen — OTA nach Geraet wieder online
+- Flash-Verlauf: 2 fehlgeschlagene Versuche (Connection reset, Timeout), Erfolg im 3. Versuch (verschluesselt via OTA encryption)
+- RAM: 28.5% (51572/180736 bytes), Flash: 56.0% (1026923/1835008 bytes)
+
+### v2.6 (2026-11-05)
+- Fix: `delay: 3s` aus suspend-Block im `interval: 30s` entfernt — blockierte den gesamten ESP-Main-Loop
+- Fix: `desk_occupied` Lambda via statischem millis()-Check auf 500ms Aufrufrate begrenzt — `update_interval` existiert nicht fuer binary_sensor.template, daher static-Variable-Trick in der Lambda
+- Fix: `wifi: reboot_timeout` von 15min auf 3min reduziert — kuerze Wartezeit bei WiFi-Drop
+- Fallstrick dokumentiert: `update_interval` ist fuer `sensor.template` gueltig, aber NICHT fuer `binary_sensor.template` — Workaround ist static millis() in der Lambda
 
 ### v2.5 (2026-08-11)
 - OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.7.3, ESP-IDF 5.5.5)
@@ -724,6 +762,78 @@ web_server:
 
 Eigene Handler (z.B. `/downloads`, `/dl`) koennen per `register_download_handlers()` in `on_boot` registriert werden und laufen unabhaengig von der ESPHome-UI.
 
+#### `update_interval` gilt NICHT fuer binary_sensor.template
+
+`sensor.template` unterstuetzt `update_interval`. `binary_sensor.template` aber NICHT — ESPHome wirft einen Config-Fehler:
+
+```
+[update_interval] is an invalid option for [binary_sensor.template]
+```
+
+**Workaround:** Rate-Limiting per statischer millis()-Variable in der Lambda:
+
+```cpp
+static uint32_t last_run = 0;
+static bool last_result = false;
+uint32_t now = millis();
+if ((now - last_run) < 500) return last_result;
+last_run = now;
+// ... eigentliche Logik ...
+last_result = ergebnis;
+return ergebnis;
+```
+
+Das haelt die Lambda weiterhin im Main-Loop aktiv, aber der eigentliche Code laeuft nur alle 500ms.
+
+#### Ungenutzte Sensor-Deklarationen im ld2450-Block verursachen Heap-Leak
+
+**Symptom:** ESP crasht nach ~44 Sekunden, Heap sinkt rasch (~57 KB/44s), `Heap Frei`-Sensor zeigt kontinuierlichen Abstieg.
+
+**Ursache:** Der ld2450-ESPHome-Treiber alloziert fuer jeden **deklarierten** Sensor (x, y, speed, resolution, angle) bei jedem eingehenden UART-Frame (~2,5 Hz) Speicher. Sensoren die deklariert aber `internal: true` sind und nirgendwo referenziert werden, bekommen dennoch Speicher alloziert — und dieser wird nicht zuverlaessig freigegeben.
+
+**Fix:** Alle ungenutzten Sensor-Deklarationen aus den target-Bloecken entfernen. Nur Sensoren deklarieren, die tatsaechlich verwendet werden:
+
+```yaml
+# FALSCH: x/y deklariert aber nie referenziert → Leak
+target_1:
+  distance:
+    id: dist1_raw
+    internal: true
+  x:
+    id: x1
+    internal: true   # Heap-Leak!
+  y:
+    id: tgt_y1
+    internal: true   # Heap-Leak!
+
+# RICHTIG: nur distance, da nur dist1_raw verwendet wird
+target_1:
+  distance:
+    id: dist1_raw
+    internal: true
+```
+
+**Regel:** Im ld2450-Block nur Sensoren deklarieren, die per `id: ...` an anderer Stelle in der YAML referenziert werden.
+
+#### idedata-Datei root-owned blockiert esphome run nach erfolgreichem Build
+
+**Symptom:** `esphome run` bricht nach `[SUCCESS]` mit `PermissionError: Permission denied: '/config/.esphome/idedata/radar-sensor.json'` ab. Der Build war erfolgreich, die `firmware.factory.bin` liegt fertig im Build-Verzeichnis.
+
+**Ursache:** Wenn der Build vorher einmal via Docker (als root) lief, gehoert die `idedata/`-Datei root. Der venv-esphome (als User `schorsch`) kann sie nicht ueberschreiben.
+
+**Workaround:** Firmware direkt mit esptool flashen, da die Binary bereits kompiliert ist:
+
+```bash
+/home/schorsch/venvs/esphome/bin/esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
+  write-flash 0x0 /home/schorsch/esphome/config/.esphome/build/radar-sensor/.pioenvs/radar-sensor/firmware.factory.bin
+```
+
+**Dauerloesung:** idedata via Docker loeschen, dann neu bauen:
+
+```bash
+docker exec esphome rm -f /config/.esphome/idedata/radar-sensor.json
+```
+
 #### Backtrace dekodieren
 
 Bei `exception/panic` gibt der ESP32 beim Neustart eine Backtrace auf Serial aus. Dekodieren mit:
@@ -764,7 +874,7 @@ cat /dev/ttyUSB0 >> /tmp/esp32_log.txt &
 
 ---
 
-**Zuletzt aktualisiert:** 2026-08-06  
+**Zuletzt aktualisiert:** 2026-11-05  
 **System läuft auf:** Arch Linux (Kernel 6.x)  
 **Hostname:** DASNEST  
 **User:** schorsch
