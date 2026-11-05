@@ -51,6 +51,8 @@ sensor:
       name: "Temperatur"
       device_class: temperature
       state_class: measurement
+      filters:
+        - offset: -4.0
     humidity:
       name: "Luftfeuchtigkeit"
       device_class: humidity
@@ -68,6 +70,11 @@ text_sensor:
       name: "Letzter Reset-Grund"
       icon: "mdi:restart-alert"
       entity_category: diagnostic
+
+  - platform: version
+    name: "ESPHome Version"
+    icon: "mdi:information-outline"
+    entity_category: diagnostic
 
   - platform: wifi_info
     ip_address:
