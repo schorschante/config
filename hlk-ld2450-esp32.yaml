@@ -44,7 +44,7 @@ ota:
 
 web_server:
   port: 80
-  version: 3
+  version: 2
 
 globals:
   - id: no_presence_since_ms
@@ -211,7 +211,7 @@ sensor:
     name: "Person 1 Entfernung"
     id: dist1
     unit_of_measurement: "mm"
-    update_interval: 500ms
+    update_interval: 5000ms
     lambda: |-
       float tc = id(target_count).state;
       if (isnan(tc) || tc < 1) return 0.0f;
@@ -223,7 +223,7 @@ sensor:
     name: "Person 2 Entfernung"
     id: dist2
     unit_of_measurement: "mm"
-    update_interval: 500ms
+    update_interval: 5000ms
     lambda: |-
       float tc = id(target_count).state;
       if (isnan(tc) || tc < 2) return 0.0f;
@@ -235,7 +235,7 @@ sensor:
     name: "Person 3 Entfernung"
     id: dist3
     unit_of_measurement: "mm"
-    update_interval: 500ms
+    update_interval: 5000ms
     lambda: |-
       float tc = id(target_count).state;
       if (isnan(tc) || tc < 3) return 0.0f;
