@@ -547,6 +547,13 @@ sudo journalctl --vacuum-time=7d
 - USB-Flash auf 10:06:1c:81:38:4c erfolgreich (12:49, ESPHome 2026.10.2)
 - Post-Flash 2-Minuten-Log: 0x Auth Expired, 0x Handshake Failed — Geraet verbunden und stabil
 - RAM: 28.3% (51124/180736 bytes), Flash: 55.9% (1026675/1835008 bytes) — identisch zu v3.2
+- **2h-Messung (14:08–16:08, Serial-Monitor /dev/ttyUSB0):**
+  - Disconnects gesamt: **2** (beide bei Boot-Sequenz in ersten 6s: 1x Association Expired + 1x Connecting failed callback)
+  - Nach dem initialen Boot: **0 Disconnects in 114 Minuten Dauerbetrieb**
+  - Rate: **1.0/h = 0.02/min**
+  - Crashes/Resets: 1 (POWERON_RESET = normaler Boot, kein Crash)
+  - Vergleich VOR 10dB: 24.000+ Disconnects in 20h = 1.200/h = 20/min
+  - **Verbesserung: Faktor ~1200x** — output_power: 10dB loest das Devolo-Roaming-Problem vollstaendig
 
 ### v3.2 (2026-11-10)
 - Revert: web_server version: 3 → version: 2 (stabil, kein SSE-Bug-Risiko)
