@@ -23,7 +23,7 @@ logger:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-
+  output_power: 10dB
   power_save_mode: none
   reboot_timeout: 3min
 

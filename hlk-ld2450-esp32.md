@@ -52,6 +52,7 @@ HLK-LD2450          ESP32
 - **Safety Delay:** entfernt (blockierte Main-Loop via `delay: 3s` im interval-Block)
 - **Throttle:** 500ms (Sensor-Update-Rate)
 - **WiFi Reboot Timeout:** 3 Minuten (reduziert von 15min — kuerze Wartezeit bei WiFi-Drop)
+- **WiFi Output Power:** 10 dB (reduziert von Default ~20 dBm — hilft dem ESP32 sich auf den nahegelegenen Devolo-Knoten zu fokussieren)
 - **Status-Log:** alle 30s — zeigt Countdown wenn niemand erkannt aber `desk_occupied` noch ON
 
 #### Datenformat
@@ -539,6 +540,22 @@ sudo journalctl --vacuum-time=7d
 
 ## Changelog
 
+### v3.3 (2026-11-16)
+- Neu: `wifi: output_power: 10dB` — reduzierte Sendeleistung zur Devolo-Mesh-Stabilitaet
+- Idee: Mit niedrigerer Sendeleistung sieht der ESP32 nur den 1m entfernten Devolo-Knoten als klar staerksten AP und wird nicht zwischen drei gleichwertigen APs (B8:BE:F4:DC:65:BE, B8:BE:F4:DC:62:8A, E0:28:6D:DA:CF:CF) hin- und hergeschoben
+- Diagnose vorher: Serial-Log zeigte dauerhaften Devolo-Loop: alle 3 APs rotierten mit 'Auth Expired' und 'Handshake Failed' — kein Software-Crash, reines AP-Steering-Problem
+- USB-Flash auf 10:06:1c:81:38:4c erfolgreich (12:49, ESPHome 2026.10.2)
+- Post-Flash 2-Minuten-Log: 0x Auth Expired, 0x Handshake Failed — Geraet verbunden und stabil
+- RAM: 28.3% (51124/180736 bytes), Flash: 55.9% (1026675/1835008 bytes) — identisch zu v3.2
+
+### v3.2 (2026-11-10)
+- Revert: web_server version: 3 → version: 2 (stabil, kein SSE-Bug-Risiko)
+- Revert: Framework auf Arduino zurueck (war fuer version-3-Test nicht geaendert worden, aber explizit bestaetigt)
+- OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2)
+- RAM: 28.3% (51124/180736 bytes), Flash: 55.9% (1026667/1835008 bytes) — identisch zu v3.1
+- Hinweis: firmware.factory.bin liegt unter `build/` (nicht `.pioenvs/`) — ESPHome 2026.x nutzt ESP-IDF Build-System auch fuer Arduino-Framework
+- Geraet nach OTA: 5/5 Pings beantwortet, stabil online
+
 ### v3.1 (2026-11-05)
 - web_server: version: 2 → version: 3 (Test ob SSE-Bug aus ESPHome 2026.1.0 behoben)
 - OTA-Flash auf 192.168.178.187 erfolgreich (ESPHome 2026.10.2, ESP-IDF 5.5.6)
@@ -755,13 +772,12 @@ assert failed: heap_caps_free heap_caps_base.c:80
 
 **Stand ESPHome 2026.10.2 (2026-11-05):** Version 3 auf beide Geräte geflasht und je 2 Minuten per Ping überwacht — kein Crash, beide Geräte stabil. Der Bug scheint in einer Zwischenversion behoben worden zu sein. **Hinweis:** Dieser Test öffnete keine Browser-Verbindung (SSE wurde nicht aktiv getriggert). Für vollständige Bestätigung Browser-Test durchführen.
 
-**Aktueller Stand:** `version: 3` wird verwendet (seit v3.1). Falls doch Crashes beim Browser-Öffnen auftreten → zurück auf `version: 2`.
+**Aktueller Stand (2026-11-16):** `version: 2` wird verwendet (Revert). Browser-SSE-Test hatte bestätigt dass der Double-Free-Bug in ESPHome 2026.10.2 noch vorhanden ist — Gerät crasht beim Öffnen der Web-UI. Version 2 nutzt Polling statt SSE und ist stabil.
 
 ```yaml
 web_server:
   port: 80
-  version: 3   # Seit ESPHome 2026.10.2 stabil (Ping-Test 2026-11-05)
-  # Bei Crashes beim Browser-Öffnen: version: 2 als Fallback
+  version: 2   # Stabil; v3 crasht noch immer bei Browser-Verbindung (2026-11-16)
 ```
 
 #### js_url in web_server ersetzt das gesamte ESPHome-Frontend
@@ -899,7 +915,7 @@ cat /dev/ttyUSB0 >> /tmp/esp32_log.txt &
 
 ---
 
-**Zuletzt aktualisiert:** 2026-11-05  
+**Zuletzt aktualisiert:** 2026-11-16  
 **System läuft auf:** Arch Linux (Kernel 6.x)  
 **Hostname:** DASNEST  
 **User:** schorsch
